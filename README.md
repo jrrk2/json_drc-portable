@@ -79,6 +79,7 @@ RapidWright release jar from
         xc7vx485tffg1761-2.oracle.txt.gz      — V7 wire-name oracle
       src/                                    — source in preferred form
         the ten .java files above, one manifest per tool, SOURCES.md
+      tools/                                 — himbaechel2json.py, vivado_sta.tcl, run_vivado_timing.sh
         attic/                                — not compiled; see its README
 
 ## The opendcp XML round trip
@@ -95,6 +96,40 @@ the rebuilt copy of a known-good checkpoint fails a check the original
 passes, the writer lost something.  `dcp2xml`'s summary line reports
 `routethru=`, which is also the tell for provenance: Vivado's own place
 and route emits route-throughs, RapidWright-written DCPs have none.
+
+## Timing a nextpnr-himbaechel route in Vivado
+
+`json2dcp` reads the routed JSON dialect of the older nextpnr-xilinx.  A route
+from nextpnr-himbaechel (openXC7, synthgui) goes through one translation first:
+
+    tools/himbaechel2json.py routed.json in.json \
+        --tilegrid <prjxray-db>/virtex7/xc7vx485t/tilegrid.json \
+        --fasm routed.fasm --netlist synthesis.json --top <module>
+    json2dcp xc7vx485tffg1761-2 in.json top.dcp
+    vivado -mode batch -source tools/vivado_sta.tcl -tclargs top.dcp timing.xdc out/
+
+or all three with `tools/run_vivado_timing.sh` (see its header).  `timing.xdc`
+holds clocks and clock groups only; placement and pins are in the checkpoint.
+Constraining just the primary clocks lets Vivado derive the MMCM and PLL
+outputs itself, which checks the periods the open flow was given.
+
+`himbaechel2json.py` renames pips, wires and sites to device names, checks
+them against the FASM (`--fasm`), supplies `X_ORIG_MACRO_PRIM` for I/O macro
+sub-cells from the synthesis netlist (`--netlist`; himbaechel does not write
+it), and renames apart names that differ only in characters EDIF drops
+(nextpnr's replica `x$dup1` beside a netlist's own `x_dup1`), which Vivado
+otherwise refuses to open.
+
+`vivado_sta.tcl` writes route status, per-clock setup and hold slack, and
+`setup_violations.tsv` / `hold_violations.tsv` with every failing endpoint.
+Vivado 2020.1 opens these checkpoints.  Expect about 99 % of routable nets to
+arrive fully routed; the rest are mostly IOBUFDS/OBUFDS pads (the differential
+pair stitch), which Vivado times with estimates.
+
+`json2dcp` messages worth reading: `[routethru]` (LUT route-throughs imported
+as Vivado records them), `[split-pin]` (one logical pin that nextpnr feeds on
+two physical pins from two nets, e.g. after its hold fix buffered only one:
+the first net keeps the pin).
 
 ## Source / rebuild
 
