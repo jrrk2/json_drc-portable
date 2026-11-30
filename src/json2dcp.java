@@ -2803,6 +2803,59 @@ public class json2dcp {
             for (SiteInst si : des.getSiteInsts()) { si.routeSite(); n++; }
             System.out.println("DRC-INFO routeSite() applied to " + n + " site(s)");
         }
+        // ------------------------------------------------------------------
+        // Dual-exit nets (#dualexit).  nextpnr may take a LUT's O6 out of the
+        // slice through BOTH the direct pin (A..D) and the xMUX pin (xOUTMUX
+        // set to O6).  RapidWright's addPin makes the second output pin an
+        // "alternate source", and the checkpoint then holds two source site
+        // pins and two route trees: Vivado 2020.1 calls the net ROUTED but
+        // times EVERY sink of it as "estimated" (667 of 965 such nets on a
+        // Sonata route).  Vivado's own routes carry the same shape (864 such
+        // nets on its sonata route, all timed) as ONE source pin, the direct
+        // one, with the xMUX tree hanging off it in the same ROUTE through the
+        // tile's route-through PIP <L> ->> <L>MUX.  So drop the xMUX
+        // SitePinInst from the net, add that PIP, and keep every other PIP and
+        // the site routing (xOUTMUX:O6 and the xMUX site wire stay bound).
+        // Dropping the pin alone is not enough: Vivado re-derives it from the
+        // site routing and still times the net as estimated.
+        // J2D_DUAL_EXIT=0 leaves these nets as they were.
+        // ------------------------------------------------------------------
+        if (!"0".equals(System.getenv("J2D_DUAL_EXIT"))) {
+            int dualFixed = 0, dualSkipped = 0;
+            for (Net net : new ArrayList<>(des.getNets())) {
+                if (net.isStaticNet()) continue;
+                SitePinInst src = net.getSource();
+                java.util.List<SitePinInst> alts = net.getAlternateSources();
+                if (src == null || alts == null || alts.isEmpty()) continue;
+                for (SitePinInst alt : new ArrayList<>(alts)) {
+                    if (alt.getSiteInst() != src.getSiteInst()) { dualSkipped++; continue; }
+                    String sn = src.getName(), an = alt.getName();
+                    SitePinInst mux;
+                    if (an.equals(sn + "MUX") && sn.matches("[A-D]")) mux = alt;
+                    else if (sn.equals(an + "MUX") && an.matches("[A-D]")) mux = src;
+                    else { dualSkipped++; continue; }
+                    SiteInst si = mux.getSiteInst();
+                    String L = mux.getName().substring(0, 1);
+                    Site site = si.getSite();
+                    Tile t = si.getTile();
+                    PIP rt = t.getPIP(t.getWireIndex(site.getTileWireNameFromPinName(L)),
+                                      t.getWireIndex(site.getTileWireNameFromPinName(L + "MUX")));
+                    if (rt == null) { dualSkipped++; continue; }
+                    BELPin mbp = mux.getBELPin();
+                    ArrayList<PIP> keep = new ArrayList<>(net.getPIPs());
+                    if (!keep.contains(rt)) keep.add(rt);
+                    net.removePin(mux, true);
+                    si.removePin(mux);
+                    net.setPIPs(keep);
+                    if (mbp != null && si.getNetFromSiteWire(mux.getSiteWireName()) != net)
+                        si.routeIntraSiteNet(net, mbp, mbp);
+                    dualFixed++;
+                    src = net.getSource();
+                }
+            }
+            System.out.println("[dual-exit] " + dualFixed + " net(s) left with the direct pin as their one source, "
+                    + dualSkipped + " multi-source net(s) of another shape left as they were");
+        }
         System.out.println("[routethru] tile routethru PIPs " + rtPips + ", FF routethru cells " + rtCells + ", failed " + rtFail);
         des.writeCheckpoint(args[2]);
     }
