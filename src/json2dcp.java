@@ -2246,8 +2246,11 @@ public class json2dcp {
                 if (!nn.driver.cell.type.equals("CARRY4")
                     && !nn.driver.cell.attrs.getOrDefault("X_ORIG_TYPE", "").equals("CARRY4"))
                     continue;
-                // Driver port must be O0, O1, O2, or O3 (the sum outputs).
+                // Driver port must be O0, O1, O2, or O3 (the sum outputs); nextpnr-himbaechel
+                // names them O[0]..O[3].
                 String portName = nn.driver.name;
+                if (portName.length() == 4 && portName.startsWith("O[") && portName.endsWith("]"))
+                    portName = "O" + portName.charAt(2);
                 if (!portName.startsWith("O") || portName.length() != 2) continue;
                 char slot = portName.charAt(1);
                 if (slot < '0' || slot > '3') continue;
