@@ -86,6 +86,26 @@ def unique(table, what):
     return out_t
 m['cells'] = unique(m['cells'], 'cells'); m['netnames'] = unique(m['netnames'], 'nets')
 
+# A flip-flop route-through (nextpnr -o ff-routethru-ref, X_ORIG_TYPE FF_ROUTETHRU) is a main flip-flop held
+# transparent: in the checkpoint it is an LDCE whose gate is tied low and inverted (IS_G_INVERTED, the slice's
+# CLKINV), GE high and CLR low -- the configuration the bitstream has (LATCH, CLKINV, the clock pin idle at 0).
+const = {}
+for k, n in m['netnames'].items():
+    if k in ('$PACKER_GND_NET', '$PACKER_VCC_NET') and n.get('bits'):
+        const[k] = n['bits'][0]
+n_rt = 0
+for k, v in m['cells'].items():
+    if v.get('attributes', {}).get('X_ORIG_TYPE') != 'FF_ROUTETHRU':
+        continue
+    v['attributes']['X_ORIG_TYPE'] = 'LDCE'
+    v.setdefault('parameters', {}).update({'IS_G_INVERTED': '1', 'INIT': '0'})
+    for port, net in (('CK', '$PACKER_GND_NET'), ('CE', '$PACKER_VCC_NET'), ('SR', '$PACKER_GND_NET')):
+        if net in const and port not in v['connections']:
+            v['connections'][port] = [const[net]]
+            v.setdefault('port_directions', {})[port] = 'input'
+    n_rt += 1
+if n_rt: print('%d flip-flop route-throughs written as transparent LDCE latches' % n_rt)
+
 if args.netlist:
     syn = json.load(open(args.netlist))['modules']
     cells = syn[args.top if args.top else next(iter(syn))]['cells']
